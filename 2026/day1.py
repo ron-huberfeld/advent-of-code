@@ -1,4 +1,4 @@
-"""Advent of Code 2026, Day 1: Part 1."""
+"""Advent of Code 2026, Day 1."""
 
 from __future__ import annotations
 
@@ -42,6 +42,21 @@ def solve(text: str) -> int:
     return prod(container_id for container_id, _ in ranked[:3])
 
 
+def solve_part2(text: str) -> int:
+    """Return the product of the three distinct least-frequent container IDs."""
+    frequencies = Counter(parse_ids(text))
+    if len(frequencies) < 3:
+        raise ValueError("at least three unique container IDs are required")
+
+    ranked = sorted(frequencies.items(), key=lambda item: item[1])
+    if len(ranked) > 3 and ranked[2][1] == ranked[3][1]:
+        raise ValueError(
+            "ambiguous third place: the third and fourth container IDs have equal frequency"
+        )
+
+    return prod(container_id for container_id, _ in ranked[:3])
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
@@ -51,15 +66,22 @@ def main(argv: Sequence[str] | None = None) -> int:
         default=DEFAULT_INPUT,
         help=f"input file (default: {DEFAULT_INPUT})",
     )
+    parser.add_argument(
+        "--part",
+        type=int,
+        choices=(1, 2),
+        default=1,
+        help="puzzle part to solve (default: 1)",
+    )
     args = parser.parse_args(argv)
 
     try:
         text = args.input_path.read_text(encoding="utf-8")
-        answer = solve(text)
+        answer = solve(text) if args.part == 1 else solve_part2(text)
     except (OSError, ValueError) as exc:
         parser.error(str(exc))
 
-    print(f"Part 1: {answer}")
+    print(f"Part {args.part}: {answer}")
     return 0
 
 
