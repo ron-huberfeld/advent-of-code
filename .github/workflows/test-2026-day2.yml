@@ -1,0 +1,25 @@
+name: Test Advent of Code 2026 Day 2
+
+on:
+  push:
+    branches:
+      - feature/2026-day2
+  pull_request:
+    paths:
+      - "2026/day2.py"
+      - "2026/tests/test_day2.py"
+      - ".github/workflows/test-2026-day2.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  unittest:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Run Day 2 standard-library tests
+        run: python -m unittest discover -s 2026/tests -p test_day2.py -v
