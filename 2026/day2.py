@@ -1,6 +1,7 @@
-"""Advent of Code 2026 Day 2, Part 1."""
+"""Advent of Code 2026 Day 2."""
 
 from argparse import ArgumentParser
+from collections import Counter
 from pathlib import Path
 from typing import Sequence
 
@@ -8,11 +9,16 @@ from typing import Sequence
 COLORS = "roygbv"
 
 
-def solve(text: str) -> int:
-    """Return the forward distance for a sequence of rainbow waypoints."""
+def _parse_program(text: str) -> str:
     program = text.strip()
     if any(color not in COLORS for color in program):
         raise ValueError("invalid color program")
+    return program
+
+
+def solve(text: str) -> int:
+    """Return the Part 1 forward distance in instruction order."""
+    program = _parse_program(text)
 
     current = 0
     distance = 0
@@ -23,8 +29,34 @@ def solve(text: str) -> int:
     return distance
 
 
+def solve_part2(text: str) -> int:
+    """Return the distance when greedily choosing the furthest instruction."""
+    remaining = Counter(_parse_program(text))
+    current = 0
+    distance = 0
+
+    for _ in range(sum(remaining.values())):
+        for steps in range(len(COLORS), 0, -1):
+            target = (current + steps) % len(COLORS)
+            color = COLORS[target]
+            if remaining[color]:
+                remaining[color] -= 1
+                current = target
+                distance += steps
+                break
+
+    return distance
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     parser = ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--part",
+        type=int,
+        choices=(1, 2),
+        default=1,
+        help="puzzle part to solve (default: 1)",
+    )
     parser.add_argument(
         "input",
         nargs="?",
@@ -40,11 +72,12 @@ def main(argv: Sequence[str] | None = None) -> int:
         parser.error(f"{arguments.input}: {error.strerror or error}")
 
     try:
-        answer = solve(text)
+        solver = solve if arguments.part == 1 else solve_part2
+        answer = solver(text)
     except ValueError as error:
         parser.error(str(error))
 
-    print(f"Part 1: {answer}")
+    print(f"Part {arguments.part}: {answer}")
     return 0
 
 
