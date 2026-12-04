@@ -57,9 +57,29 @@ def solve(text: str) -> int:
     return sum(minimum_instructions(barcode) for barcode in barcodes)
 
 
+def solve_part2(text: str) -> int:
+    """Return the minimum instruction length after joining all input rows."""
+    normalized = text.replace("\r\n", "\n")
+    if "\r" in normalized:
+        raise ValueError("invalid input: bare carriage returns are not allowed")
+
+    barcode = normalized.replace("\n", "")
+    if not barcode:
+        return 0
+
+    return minimum_instructions(barcode)
+
+
 def main(argv: Sequence[str] | None = None) -> int:
-    """Read an input file, print the Part 1 answer, and return a success status."""
+    """Read an input file, print the selected answer, and return a success status."""
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--part",
+        choices=(1, 2),
+        default=1,
+        type=int,
+        help="puzzle part to solve (default: 1)",
+    )
     parser.add_argument(
         "input_path",
         nargs="?",
@@ -71,13 +91,13 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     try:
         text = arguments.input_path.read_text(encoding="utf-8")
-        answer = solve(text)
+        answer = solve(text) if arguments.part == 1 else solve_part2(text)
     except (OSError, UnicodeError) as error:
         parser.error(f"could not read {arguments.input_path}: {error}")
     except ValueError as error:
         parser.error(str(error))
 
-    print(f"Part 1: {answer}")
+    print(f"Part {arguments.part}: {answer}")
     return 0
 
 
