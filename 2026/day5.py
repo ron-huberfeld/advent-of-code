@@ -22,7 +22,7 @@ def _validate_button(button: str) -> str:
 
     operation = button[1:-1]
     if operation.startswith("/") and int(operation[1:]) == 0:
-        raise ValueError("division button operand must be positive")
+        raise ValueError("invalid division button: operand must be positive")
     return operation
 
 
