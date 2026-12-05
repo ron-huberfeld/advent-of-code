@@ -1,4 +1,4 @@
-"""Solve Advent of Code 2026 Day 5, part one."""
+"""Solve Advent of Code 2026 Day 5."""
 
 from __future__ import annotations
 
@@ -66,6 +66,17 @@ def apply_button(value: int, button: str) -> int:
     return int(f"{value}{operation}")
 
 
+def apply_button_limited(value: int, button: str) -> int:
+    """Apply one button on a four-digit display, ignoring overflow."""
+    if isinstance(value, bool) or not isinstance(value, int):
+        raise TypeError("display value must be an integer")
+    if not 0 <= value <= 9_999:
+        raise ValueError("display value must be between 0 and 9999")
+
+    result = apply_button(value, button)
+    return value if result > 9_999 else result
+
+
 def reachable_values(text: str, presses: int = 3) -> set[int]:
     """Return distinct values reachable using at most ``presses`` buttons."""
     if isinstance(presses, bool) or not isinstance(presses, int):
@@ -96,8 +107,38 @@ def solve(text: str) -> int:
     return sum(reachable_values(text))
 
 
+def reachable_values_part2(text: str) -> set[int]:
+    """Return all values reachable on the four-digit display."""
+    buttons = parse_buttons(text)
+    reached = {0}
+    frontier = {0}
+
+    while frontier:
+        next_frontier = {
+            apply_button_limited(value, button)
+            for value in frontier
+            for button in buttons
+        } - reached
+        reached.update(next_frontier)
+        frontier = next_frontier
+
+    return reached
+
+
+def solve_part2(text: str) -> int:
+    """Return the sum of all values reachable on the four-digit display."""
+    return sum(reachable_values_part2(text))
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--part",
+        type=int,
+        choices=(1, 2),
+        default=1,
+        help="puzzle part to solve (default: 1)",
+    )
     parser.add_argument(
         "input_path",
         nargs="?",
@@ -109,11 +150,11 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     try:
         text = arguments.input_path.read_text(encoding="utf-8")
-        answer = solve(text)
+        answer = solve(text) if arguments.part == 1 else solve_part2(text)
     except (OSError, UnicodeError, ValueError, TypeError) as error:
         parser.error(str(error))
 
-    print(f"Part 1: {answer}")
+    print(f"Part {arguments.part}: {answer}")
     return 0
 
 
