@@ -25,6 +25,13 @@ API_READY = MODULE_PATH.is_file() and all(
     callable(getattr(day5, name, None)) for name in REQUIRED_API
 )
 requires_api = unittest.skipUnless(API_READY, "Day 5 solver API is not implemented")
+PART2_API = ("apply_button_limited", "reachable_values_part2", "solve_part2")
+PART2_API_READY = API_READY and all(
+    callable(getattr(day5, name, None)) for name in PART2_API
+)
+requires_part2_api = unittest.skipUnless(
+    PART2_API_READY, "Day 5 Part 2 solver API is not implemented"
+)
 
 PUBLIC_BUTTONS = "[9] [*9] [/2] [1->9] [oct] [bksp]"
 PUBLIC_VALUES = {
@@ -81,6 +88,27 @@ def sequence_oracle(buttons: tuple[str, ...], presses: int) -> set[int]:
     return values
 
 
+def part2_graph_oracle(buttons: tuple[str, ...]) -> set[int]:
+    """Build the complete limited-display graph and traverse it independently."""
+    edges = {}
+    for value in range(10_000):
+        destinations = []
+        for button in buttons:
+            result = oracle_apply(value, button)
+            destinations.append(result if result <= 9_999 else value)
+        edges[value] = tuple(destinations)
+
+    reachable = set()
+    pending = [0]
+    while pending:
+        value = pending.pop()
+        if value in reachable:
+            continue
+        reachable.add(value)
+        pending.extend(edges[value])
+    return reachable
+
+
 class ApiContractTests(unittest.TestCase):
     def test_required_api_is_available(self):
         missing = [
@@ -90,6 +118,10 @@ class ApiContractTests(unittest.TestCase):
             MODULE_PATH.is_file() and not missing,
             f"missing solver module or APIs: {', '.join(missing)}",
         )
+
+    def test_part2_required_api_is_available(self):
+        missing = [name for name in PART2_API if not callable(getattr(day5, name, None))]
+        self.assertTrue(not missing, f"missing Part 2 APIs: {', '.join(missing)}")
 
 
 @requires_api
@@ -202,6 +234,43 @@ class ApplyButtonTests(unittest.TestCase):
                 with self.assertRaises((TypeError, ValueError)):
                     day5.apply_button(0, button)
 
+    def test_part1_operations_remain_unbounded(self):
+        self.assertEqual(day5.apply_button(8192, "[*2]"), 16384)
+        self.assertIn(999999, day5.reachable_values("[99]", presses=3))
+
+
+@requires_part2_api
+class ApplyButtonLimitedTests(unittest.TestCase):
+    def test_accepts_results_at_the_four_digit_boundary(self):
+        self.assertEqual(day5.apply_button_limited(99, "[99]"), 9999)
+        self.assertEqual(day5.apply_button_limited(9999, "[*1]"), 9999)
+
+    def test_overflowing_operations_leave_the_display_unchanged(self):
+        examples = (
+            (999, "[99]"),
+            (8192, "[*2]"),
+            (4096, "[oct]"),
+            (999, "[9->99]"),
+        )
+        for value, button in examples:
+            with self.subTest(value=value, button=button):
+                self.assertEqual(day5.apply_button_limited(value, button), value)
+
+    def test_oct_conversion_honors_the_display_boundary(self):
+        self.assertEqual(day5.apply_button_limited(4095, "[oct]"), 7777)
+        self.assertEqual(day5.apply_button_limited(4096, "[oct]"), 4096)
+
+    def test_replacement_is_normalized_before_the_limit_is_checked(self):
+        self.assertEqual(day5.apply_button_limited(99, "[9->99]"), 9999)
+        self.assertEqual(day5.apply_button_limited(999, "[9->99]"), 999)
+        self.assertEqual(day5.apply_button_limited(1000, "[1->00000]"), 0)
+
+    def test_rejects_values_outside_the_four_digit_display(self):
+        for value in (-1, 10000, 1.5, "1", True, None):
+            with self.subTest(value=value):
+                with self.assertRaises((TypeError, ValueError)):
+                    day5.apply_button_limited(value, "[1]")
+
 
 @requires_api
 class ReachabilityTests(unittest.TestCase):
@@ -245,6 +314,36 @@ class ReachabilityTests(unittest.TestCase):
                     day5.reachable_values("[1]", presses)
 
 
+@requires_part2_api
+class Part2ReachabilityTests(unittest.TestCase):
+    def test_pressing_is_unlimited_until_the_reachable_set_closes(self):
+        self.assertEqual(day5.reachable_values_part2("[1]"), {0, 1, 11, 111, 1111})
+
+    def test_4096_and_8192_overflow_example(self):
+        values = day5.reachable_values_part2("[4096] [*2]")
+        self.assertIn(4096, values)
+        self.assertIn(8192, values)
+        self.assertNotIn(16384, values)
+
+    def test_empty_input_only_reaches_zero(self):
+        for text in ("", " ", "\r\n\t"):
+            with self.subTest(text=text):
+                self.assertEqual(day5.reachable_values_part2(text), {0})
+
+    def test_matches_independent_complete_graph_oracle(self):
+        button_sets = (
+            ("[1]",),
+            ("[0->1]", "[*2]", "[/3]", "[bksp]"),
+            ("[99]", "[9->99]", "[oct]"),
+        )
+        for buttons in button_sets:
+            with self.subTest(buttons=buttons):
+                self.assertEqual(
+                    day5.reachable_values_part2(" ".join(buttons)),
+                    part2_graph_oracle(buttons),
+                )
+
+
 @requires_api
 class SolveTests(unittest.TestCase):
     def test_public_sample_sum(self):
@@ -257,6 +356,17 @@ class SolveTests(unittest.TestCase):
 
     def test_sums_distinct_values_not_paths(self):
         self.assertEqual(day5.solve("[0] [0] [bksp]"), 0)
+
+
+@requires_part2_api
+class SolvePart2Tests(unittest.TestCase):
+    def test_public_sample_sum(self):
+        self.assertEqual(day5.solve_part2(PUBLIC_BUTTONS), 35332647)
+
+    def test_empty_or_whitespace_input_returns_zero(self):
+        for text in ("", " ", "\r\n\t"):
+            with self.subTest(text=text):
+                self.assertEqual(day5.solve_part2(text), 0)
 
 
 @requires_api
@@ -306,6 +416,20 @@ class CliTests(unittest.TestCase):
         self.assertEqual(stdout.getvalue(), "Part 1: 4268\n")
         self.assertEqual(stderr.getvalue(), "")
 
+    @requires_part2_api
+    def test_main_accepts_part2_argv_prints_answer_and_returns_zero(self):
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            input_path = Path(temporary_directory) / "sample.txt"
+            input_path.write_text(PUBLIC_BUTTONS, encoding="utf-8")
+            stdout = io.StringIO()
+            stderr = io.StringIO()
+            with contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
+                result = day5.main(["--part", "2", str(input_path)])
+
+        self.assertEqual(result, 0)
+        self.assertEqual(stdout.getvalue(), "Part 2: 35332647\n")
+        self.assertEqual(stderr.getvalue(), "")
+
     def test_reads_explicit_input_path(self):
         with tempfile.TemporaryDirectory() as temporary_directory:
             input_path = Path(temporary_directory) / "sample.txt"
@@ -314,6 +438,22 @@ class CliTests(unittest.TestCase):
 
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(result.stdout, "Part 1: 123\n")
+        self.assertEqual(result.stderr, "")
+
+    @requires_part2_api
+    def test_part2_reads_explicit_input_path(self):
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            root = Path(temporary_directory)
+            input_path = root / "sample.txt"
+            unrelated_directory = root / "elsewhere"
+            unrelated_directory.mkdir()
+            input_path.write_text("[1]\n", encoding="utf-8")
+            result = self.run_cli(
+                MODULE_PATH, "--part", "2", str(input_path), cwd=unrelated_directory
+            )
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout, "Part 2: 1234\n")
         self.assertEqual(result.stderr, "")
 
     def test_default_input_is_relative_to_script_not_working_directory(self):
@@ -331,6 +471,24 @@ class CliTests(unittest.TestCase):
 
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(result.stdout, "Part 1: 123\n")
+        self.assertEqual(result.stderr, "")
+
+    @requires_part2_api
+    def test_part2_default_input_is_relative_to_script_not_working_directory(self):
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            root = Path(temporary_directory)
+            script_directory = root / "script"
+            resource_directory = script_directory / "resources"
+            unrelated_directory = root / "elsewhere"
+            resource_directory.mkdir(parents=True)
+            unrelated_directory.mkdir()
+            copied_script = script_directory / "day5.py"
+            shutil.copyfile(MODULE_PATH, copied_script)
+            (resource_directory / "day5_input.txt").write_text("[1]", encoding="utf-8")
+            result = self.run_cli(copied_script, "--part", "2", cwd=unrelated_directory)
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout, "Part 2: 1234\n")
         self.assertEqual(result.stderr, "")
 
     def test_reports_missing_input_file_as_clean_argparse_error(self):
@@ -363,6 +521,16 @@ class CliTests(unittest.TestCase):
         self.assertEqual(result.stdout, "")
         self.assertIn("error:", result.stderr.lower())
         self.assertIn("unrecognized arguments", result.stderr.lower())
+        self.assertNotIn("Traceback", result.stderr)
+
+    @requires_part2_api
+    def test_rejects_invalid_part_with_argparse(self):
+        result = self.run_cli(MODULE_PATH, "--part", "3")
+
+        self.assertEqual(result.returncode, 2)
+        self.assertEqual(result.stdout, "")
+        self.assertIn("error:", result.stderr.lower())
+        self.assertIn("invalid choice", result.stderr.lower())
         self.assertNotIn("Traceback", result.stderr)
 
 
