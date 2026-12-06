@@ -78,9 +78,70 @@ def render_edges(edges):
     )
 
 
+def synthetic_grid_case(size, placements, seed):
+    """Return a shuffled public grid and its label-to-grid-coordinate mapping."""
+    rng = random.Random(seed)
+    labels = [10_000 + 37 * index for index in range(size * size)]
+    rng.shuffle(labels)
+    for (row, column), label in placements.items():
+        labels[row * size + column] = label
+
+    if len(set(labels)) != len(labels):
+        raise ValueError("synthetic labels must be unique")
+
+    edges = grid_edges(size, labels)
+    rng.shuffle(edges)
+    declarations = {}
+    for left, right in edges:
+        source, neighbour = (left, right) if rng.randrange(2) else (right, left)
+        declarations.setdefault(source, []).append(neighbour)
+
+    lines = []
+    for source, neighbours in declarations.items():
+        rng.shuffle(neighbours)
+        lines.append(f"{source}-" + ",".join(map(str, neighbours)))
+    rng.shuffle(lines)
+    coordinates = {
+        label: divmod(index, size) for index, label in enumerate(labels)
+    }
+    return "\n".join(lines) + "\n", coordinates
+
+
+def transform_coordinate(coordinate, symmetry, translation=(0, 0)):
+    row, column = coordinate
+    transformed = (
+        (row, column),
+        (row, -column),
+        (-row, column),
+        (-row, -column),
+        (column, row),
+        (column, -row),
+        (-column, row),
+        (-column, -row),
+    )[symmetry]
+    return transformed[0] + translation[0], transformed[1] + translation[1]
+
+
+def part2_api_is_available():
+    if not DAY6_PATH.is_file():
+        return False
+    return callable(getattr(load_day6(), "solve_part2", None))
+
+
+PART2_API_AVAILABLE = part2_api_is_available()
+
+
 class MissingSolverRedGate(unittest.TestCase):
     def test_solver_module_exists(self):
         self.assertTrue(DAY6_PATH.is_file(), "RED: implement 2026/day6.py")
+
+
+class MissingPart2RedGate(unittest.TestCase):
+    def test_part2_solver_api_exists(self):
+        self.assertTrue(
+            PART2_API_AVAILABLE,
+            "RED: implement solve_part2(text, target=2026, anchors=None)",
+        )
 
 
 @unittest.skipUnless(DAY6_PATH.is_file(), "dependent on the missing Day 6 solver")
@@ -291,6 +352,221 @@ class Day6ContractTests(unittest.TestCase):
             input_path.write_text("1-1\n", encoding="utf-8")
             completed = subprocess.run(
                 [sys.executable, str(DAY6_PATH), str(input_path)],
+                cwd=temporary_directory,
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+        self.assertNotEqual(0, completed.returncode)
+        self.assertTrue(completed.stderr.strip())
+        self.assertNotIn("Traceback", completed.stderr)
+        self.assertEqual("", completed.stdout)
+
+
+@unittest.skipUnless(PART2_API_AVAILABLE, "dependent on the missing Part 2 API")
+class Day6Part2ContractTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        placements = {
+            (27, 4): 1,
+            (9, 33): 2,
+            (36, 9): 3,
+            (4, 31): 2026,
+            (38, 2): 909,
+        }
+        cls.default_text, cls.default_coordinates = synthetic_grid_case(
+            41, placements, seed=6_202_026
+        )
+
+    def test_official_part2_example_with_public_custom_anchors(self):
+        self.assertEqual(
+            (12, 22),
+            load_day6().solve_part2(
+                OFFICIAL_EXAMPLE,
+                target=7,
+                anchors={1: (11, 20), 2: (10, 22), 3: (12, 20)},
+            ),
+        )
+
+    def test_all_eight_square_lattice_symmetries_with_translations(self):
+        placements = {(0, 1): 1, (1, 4): 2, (4, 2): 3, (3, 0): 909}
+        text, coordinates = synthetic_grid_case(5, placements, seed=6_208)
+        for symmetry in range(8):
+            with self.subTest(symmetry=symmetry):
+                translation = (100 + 13 * symmetry, -70 + 11 * symmetry)
+                anchors = {
+                    label: transform_coordinate(
+                        coordinates[label], symmetry, translation
+                    )
+                    for label in (1, 2, 3)
+                }
+                expected = transform_coordinate(
+                    coordinates[909], symmetry, translation
+                )
+                self.assertEqual(
+                    expected,
+                    load_day6().solve_part2(text, target=909, anchors=anchors),
+                )
+
+    def test_default_anchors_and_target_are_used(self):
+        self.assertEqual((24, 57), load_day6().solve_part2(self.default_text))
+
+    def test_custom_target_is_honoured(self):
+        anchors = {1: (47, 30), 2: (29, 59), 3: (56, 35)}
+        self.assertEqual(
+            (58, 28),
+            load_day6().solve_part2(
+                self.default_text, target=909, anchors=anchors
+            ),
+        )
+
+    def test_malformed_custom_anchors_are_rejected(self):
+        malformed = (
+            {},
+            {1: (0, 0), 2: (1, 0)},
+            {1: (0, 0), 2: (1, 0), 3: "0,1"},
+            {1: (0, 0), 2: (1, 0), 3: (0,)},
+            {1: (0, 0), 2: (1, 0), 3: (0, 1, 2)},
+            {1: (0, 0), 2: (1, 0), 3: (0, 1.5)},
+        )
+        module = load_day6()
+        for anchors in malformed:
+            with self.subTest(anchors=anchors):
+                with self.assertRaises(ValueError):
+                    module.solve_part2(
+                        OFFICIAL_EXAMPLE, target=7, anchors=anchors
+                    )
+
+    def test_absent_anchor_or_target_labels_are_rejected(self):
+        module = load_day6()
+        anchors = {1: (20, 30), 2: (20, 31), 3: (21, 30)}
+        missing_anchor_text, _ = synthetic_grid_case(
+            3, {(0, 0): 1, (0, 1): 2, (2, 2): 909}, seed=6_221
+        )
+        with self.assertRaises(ValueError):
+            module.solve_part2(
+                missing_anchor_text, target=909, anchors=anchors
+            )
+
+        text, _ = synthetic_grid_case(
+            3, {(0, 0): 1, (0, 1): 2, (1, 0): 3}, seed=6_222
+        )
+        with self.assertRaises(ValueError):
+            module.solve_part2(text, target=909, anchors=anchors)
+
+    def test_collinear_anchor_layout_is_rejected_as_ambiguous(self):
+        text, _ = synthetic_grid_case(
+            5,
+            {(2, 0): 1, (2, 2): 2, (2, 4): 3, (0, 1): 909},
+            seed=6_223,
+        )
+        with self.assertRaises(ValueError):
+            load_day6().solve_part2(
+                text,
+                target=909,
+                anchors={1: (52, -10), 2: (52, -8), 3: (52, -6)},
+            )
+
+    def test_inconsistent_anchor_positions_are_rejected(self):
+        text, _ = synthetic_grid_case(
+            3,
+            {(0, 0): 1, (0, 1): 2, (1, 0): 3, (2, 2): 909},
+            seed=6_224,
+        )
+        with self.assertRaises(ValueError):
+            load_day6().solve_part2(
+                text,
+                target=909,
+                anchors={1: (10, 20), 2: (10, 21), 3: (12, 20)},
+            )
+
+    def test_invalid_topologies_use_part1_validation(self):
+        module = load_day6()
+        anchors = {1: (10, 20), 2: (10, 21), 3: (11, 20)}
+        _, coordinates = synthetic_grid_case(
+            3,
+            {(0, 0): 1, (0, 1): 2, (1, 0): 3, (2, 2): 909},
+            seed=6_225,
+        )
+        labels = [0] * 9
+        for label, (row, column) in coordinates.items():
+            labels[row * 3 + column] = label
+        edges = set(tuple(sorted(edge)) for edge in grid_edges(3, labels))
+        disconnected = render_edges(
+            edge
+            for edge in edges
+            if edge
+            not in {
+                tuple(sorted((labels[0], labels[3]))),
+                tuple(sorted((labels[1], labels[4]))),
+                tuple(sorted((labels[2], labels[5]))),
+            }
+        )
+        edges.remove(tuple(sorted((labels[0], labels[1]))))
+        edges.remove(tuple(sorted((labels[4], labels[7]))))
+        edges.add(tuple(sorted((labels[0], labels[4]))))
+        edges.add(tuple(sorted((labels[1], labels[7]))))
+        wrong_wiring = render_edges(sorted(edges))
+        even_grid, _ = synthetic_grid_case(
+            4,
+            {(0, 0): 1, (0, 1): 2, (1, 0): 3, (3, 3): 909},
+            seed=6_226,
+        )
+
+        invalid_cases = (
+            "1-2\n\n2-3\n",
+            "1-2\n2-3\n3-4\n4-909\n",
+            disconnected,
+            even_grid,
+            wrong_wiring,
+        )
+        for text in invalid_cases:
+            with self.subTest(text=text[:30]):
+                with self.assertRaises(ValueError):
+                    module.solve_part2(text, target=909, anchors=anchors)
+
+    def test_main_part2_accepts_explicit_public_input(self):
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            input_path = Path(temporary_directory) / "public-input.txt"
+            input_path.write_text(self.default_text, encoding="utf-8")
+            stdout = io.StringIO()
+            stderr = io.StringIO()
+            with contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
+                result = load_day6().main(["--part", "2", str(input_path)])
+        self.assertEqual(0, result)
+        self.assertEqual("Part 2: 24,57\n", stdout.getvalue())
+        self.assertEqual("", stderr.getvalue())
+
+    def test_cli_part2_default_path_is_relative_to_script(self):
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            temporary_path = Path(temporary_directory)
+            script_directory = temporary_path / "copied-solver"
+            resources_directory = script_directory / "resources"
+            unrelated_directory = temporary_path / "unrelated"
+            resources_directory.mkdir(parents=True)
+            unrelated_directory.mkdir()
+            copied_script = script_directory / "day6.py"
+            shutil.copy2(DAY6_PATH, copied_script)
+            (resources_directory / "day6_input.txt").write_text(
+                self.default_text, encoding="utf-8"
+            )
+            completed = subprocess.run(
+                [sys.executable, str(copied_script), "--part", "2"],
+                cwd=unrelated_directory,
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+        self.assertEqual(0, completed.returncode, completed.stderr)
+        self.assertEqual("Part 2: 24,57\n", completed.stdout)
+        self.assertEqual("", completed.stderr)
+
+    def test_cli_invalid_part_has_nonzero_diagnostic_without_traceback(self):
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            input_path = Path(temporary_directory) / "public-input.txt"
+            input_path.write_text(self.default_text, encoding="utf-8")
+            completed = subprocess.run(
+                [sys.executable, str(DAY6_PATH), "--part", "3", str(input_path)],
                 cwd=temporary_directory,
                 capture_output=True,
                 text=True,
