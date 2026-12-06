@@ -1,15 +1,26 @@
-"""Advent of Code 2026, Day 6, Part 1."""
+"""Advent of Code 2026, Day 6."""
 
 from __future__ import annotations
 
+import argparse
 import math
 import re
 import sys
 from collections import deque
+from collections.abc import Mapping
 from pathlib import Path
+from typing import NoReturn
 
 
 _CONNECTION_LINE = re.compile(r"[1-9][0-9]*-(?:[1-9][0-9]*)(?:,[1-9][0-9]*)*")
+_DEFAULT_ANCHORS = {1: (47, 30), 2: (29, 59), 3: (56, 35)}
+
+
+class _ArgumentParser(argparse.ArgumentParser):
+    """Convert expected command-line errors into a return status from main."""
+
+    def error(self, message: str) -> NoReturn:
+        raise ValueError(message)
 
 
 def parse_connections(text: str) -> dict[int, set[int]]:
@@ -107,8 +118,8 @@ def _grid_coordinates(
     return coordinates
 
 
-def solve(text: str) -> int:
-    """Return the label at the centre of a fully validated odd square grid."""
+def _validated_coordinates(text: str) -> dict[int, tuple[int, int]]:
+    """Return coordinates for every node after fully validating the grid."""
     graph = parse_connections(text)
     side = math.isqrt(len(graph))
     if side * side != len(graph):
@@ -128,30 +139,122 @@ def solve(text: str) -> int:
         if graph[node] != expected_neighbours:
             raise ValueError("connections do not match an orthogonal square grid")
 
+    return coordinates
+
+
+def solve(text: str) -> int:
+    """Return the label at the centre of a fully validated odd square grid."""
+    coordinates = _validated_coordinates(text)
+    side = math.isqrt(len(coordinates))
+    node_at = {coordinate: node for node, coordinate in coordinates.items()}
+
     centre = side // 2
     return node_at[centre, centre]
 
 
-def main(argv: list[str] | None = None) -> int:
-    """Run the Part 1 solver and return a process exit status."""
-    arguments = sys.argv[1:] if argv is None else argv
-    if len(arguments) > 1:
-        print("Error: usage: day6.py [input_path]", file=sys.stderr)
-        return 2
+def _transform(coordinate: tuple[int, int], symmetry: int) -> tuple[int, int]:
+    """Apply one of the eight axis-aligned square-lattice symmetries."""
+    row, column = coordinate
+    return (
+        (row, column),
+        (row, -column),
+        (-row, column),
+        (-row, -column),
+        (column, row),
+        (column, -row),
+        (-column, row),
+        (-column, -row),
+    )[symmetry]
 
-    input_path = (
-        Path(arguments[0])
-        if arguments
-        else Path(__file__).resolve().parent / "resources" / "day6_input.txt"
+
+def _validated_anchors(
+    anchors: Mapping[int, tuple[int, int]] | None,
+) -> dict[int, tuple[int, int]]:
+    """Validate and normalize the three externally supplied anchor coordinates."""
+    candidate = _DEFAULT_ANCHORS if anchors is None else anchors
+    if not isinstance(candidate, Mapping) or any(label not in candidate for label in (1, 2, 3)):
+        raise ValueError("anchors must provide integer coordinate pairs for labels 1, 2, and 3")
+
+    normalized: dict[int, tuple[int, int]] = {}
+    for label in (1, 2, 3):
+        coordinate = candidate[label]
+        if (
+            not isinstance(coordinate, (tuple, list))
+            or len(coordinate) != 2
+            or any(type(value) is not int for value in coordinate)
+        ):
+            raise ValueError(
+                "anchors must provide integer coordinate pairs for labels 1, 2, and 3"
+            )
+        normalized[label] = coordinate[0], coordinate[1]
+    return normalized
+
+
+def solve_part2(
+    text: str,
+    target: int = 2026,
+    anchors: Mapping[int, tuple[int, int]] | None = None,
+) -> tuple[int, int]:
+    """Locate target after uniquely aligning the grid to three fixed anchors."""
+    fixed = _validated_anchors(anchors)
+    coordinates = _validated_coordinates(text)
+    if type(target) is not int or target <= 0:
+        raise ValueError("target must be a positive integer label")
+    required_labels = {1, 2, 3, target}
+    if not required_labels.issubset(coordinates):
+        raise ValueError("the grid does not contain every anchor and target label")
+
+    alignments: list[tuple[int, int, int]] = []
+    for symmetry in range(8):
+        transformed_anchor = _transform(coordinates[1], symmetry)
+        translation = (
+            fixed[1][0] - transformed_anchor[0],
+            fixed[1][1] - transformed_anchor[1],
+        )
+        if all(
+            (
+                _transform(coordinates[label], symmetry)[0] + translation[0],
+                _transform(coordinates[label], symmetry)[1] + translation[1],
+            )
+            == fixed[label]
+            for label in (1, 2, 3)
+        ):
+            alignments.append((symmetry, translation[0], translation[1]))
+
+    if len(alignments) != 1:
+        raise ValueError("anchor positions do not define exactly one grid orientation")
+
+    symmetry, row_translation, column_translation = alignments[0]
+    transformed_target = _transform(coordinates[target], symmetry)
+    return (
+        transformed_target[0] + row_translation,
+        transformed_target[1] + column_translation,
+    )
+
+
+def main(argv: list[str] | None = None) -> int:
+    """Run the selected solver and return a process exit status."""
+    parser = _ArgumentParser()
+    parser.add_argument("--part", choices=(1, 2), default=1, type=int)
+    parser.add_argument("input_path", nargs="?", type=Path)
+    try:
+        arguments = parser.parse_args(sys.argv[1:] if argv is None else argv)
+    except ValueError as error:
+        print(f"Error: {error}", file=sys.stderr)
+        return 2
+    input_path = arguments.input_path or (
+        Path(__file__).resolve().parent / "resources" / "day6_input.txt"
     )
     try:
         text = input_path.read_text(encoding="utf-8")
-        answer = solve(text)
+        if arguments.part == 1:
+            print(f"Part 1: {solve(text)}")
+        else:
+            row, column = solve_part2(text)
+            print(f"Part 2: {row},{column}")
     except (OSError, UnicodeError, ValueError) as error:
         print(f"Error: {error}", file=sys.stderr)
         return 1
-
-    print(f"Part 1: {answer}")
     return 0
 
 
