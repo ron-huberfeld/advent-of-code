@@ -85,9 +85,56 @@ def generated_dag_case(seed=7_026, size=240):
     return "\n".join(lines) + "\n", coordinates[target]
 
 
+def generated_simultaneous_case(seed, size=80):
+    """Build a consistent system whose equations often point backwards."""
+    rng = random.Random(seed)
+    names = [location_name(index) for index in range(size - 1)] + ["X"]
+    first_x = rng.randint(-50, 50)
+    first_y = rng.randint(-50, 50)
+    coordinates = {names[0]: (Fraction(first_x), Fraction(first_y))}
+    lines = [f"{names[0]} is at {first_x:+d},{first_y:+d}"]
+
+    for index in range(1, size):
+        child = names[index]
+        if index >= 2 and index % 4 == 0:
+            midpoint = names[rng.randrange(index)]
+            other = names[rng.randrange(index)]
+            midpoint_x, midpoint_y = coordinates[midpoint]
+            other_x, other_y = coordinates[other]
+            coordinates[child] = (
+                2 * midpoint_x - other_x,
+                2 * midpoint_y - other_y,
+            )
+            line = f"{midpoint} is between {other} and {child}"
+        else:
+            parent = names[rng.randrange(index)]
+            dx = rng.randint(-20, 20)
+            dy = rng.randint(-20, 20)
+            parent_x, parent_y = coordinates[parent]
+            coordinates[child] = (parent_x + dx, parent_y + dy)
+            if index % 2:
+                line = f"{child} is {dx:+d},{dy:+d} from {parent}"
+            else:
+                line = f"{parent} is {-dx:+d},{-dy:+d} from {child}"
+        lines.append(line)
+        if index % 9 == 0:
+            lines.append(line)
+
+    rng.shuffle(lines)
+    return "\n".join(lines) + "\n", coordinates["X"]
+
+
 class MissingSolverRedGate(unittest.TestCase):
     def test_solver_module_exists(self):
         self.assertTrue(DAY7_PATH.is_file(), "RED: implement 2026/day7.py")
+
+
+class MissingPart2SolverRedGate(unittest.TestCase):
+    def test_solve_part2_api_exists(self):
+        self.assertTrue(
+            callable(getattr(load_day7(), "solve_part2", None)),
+            "RED: implement solve_part2(text)",
+        )
 
 
 @unittest.skipUnless(DAY7_PATH.is_file(), "dependent on the missing Day 7 solver")
@@ -308,6 +355,192 @@ SHOVEL is between LOW and HIGH
             input_path.write_text("SHOVEL is nowhere\n", encoding="utf-8")
             completed = subprocess.run(
                 [sys.executable, str(DAY7_PATH), str(input_path)],
+                cwd=temporary_directory,
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+        self.assertNotEqual(0, completed.returncode)
+        self.assertTrue(completed.stderr.strip())
+        self.assertNotIn("Traceback", completed.stderr)
+        self.assertEqual("", completed.stdout)
+
+
+class Day7Part2ContractTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.module = load_day7()
+        if not callable(getattr(cls.module, "solve_part2", None)):
+            raise unittest.SkipTest("dependent on the missing solve_part2 API")
+
+    def test_offset_constraint_can_be_solved_backwards(self):
+        text = "A is at 10,20\nA is +3,-4 from X\n"
+        result = self.module.solve_part2(text)
+        self.assertEqual((Fraction(7), Fraction(24)), result)
+        self.assertTrue(all(isinstance(value, Fraction) for value in result))
+
+    def test_midpoint_constraint_can_be_solved_backwards(self):
+        text = "MID is at 10,10\nA is at 2,6\nMID is between A and X\n"
+        self.assertEqual(
+            (Fraction(18), Fraction(14)), self.module.solve_part2(text)
+        )
+
+    def test_coupled_cycle_requires_simultaneous_elimination(self):
+        text = """\
+A is between B and X
+B is between A and C
+C is at 0,0
+A is at 6,12
+"""
+        self.assertEqual((Fraction(9), Fraction(18)), self.module.solve_part2(text))
+
+    def test_multiple_declarations_anchor_genuinely_coupled_unknowns(self):
+        text = """\
+A is between B and C
+B is between A and D
+C is +2,+4 from B
+D is at 0,0
+X is +1,-1 from A
+"""
+        self.assertEqual((Fraction(3), Fraction(3)), self.module.solve_part2(text))
+
+    def test_absent_or_ambiguous_x_is_rejected(self):
+        cases = (
+            "KNOWN is at 1,2\n",
+            "KNOWN is at 1,2\nX is +3,+4 from FREE\n",
+            "X is between LEFT and RIGHT\nLEFT is +2,+4 from RIGHT\n",
+        )
+        for text in cases:
+            with self.subTest(text=text):
+                with self.assertRaises(ValueError):
+                    self.module.solve_part2(text)
+
+    def test_unique_x_does_not_require_every_other_variable_to_be_unique(self):
+        cases = (
+            (
+                "X is at 3,4\nFREE is +1,+2 from OTHER\n",
+                (Fraction(3), Fraction(4)),
+            ),
+            (
+                "X is between A and B\n"
+                "ORIGIN is between A and B\n"
+                "ORIGIN is at 10,20\n",
+                (Fraction(10), Fraction(20)),
+            ),
+        )
+        for text, expected in cases:
+            with self.subTest(text=text):
+                self.assertEqual(expected, self.module.solve_part2(text))
+
+    def test_inconsistent_constraints_are_rejected_even_away_from_x(self):
+        cases = (
+            "X is at 1,2\nX is at 2,2\n",
+            "X is at 3,4\nBAD is at 1,2\nBAD is at 2,2\n",
+        )
+        for text in cases:
+            with self.subTest(text=text):
+                with self.assertRaises(ValueError):
+                    self.module.solve_part2(text)
+
+    def test_redundant_and_zero_coefficient_constraints_are_valid(self):
+        text = """\
+X is at 1,2
+X is at 1,2
+FREE is +0,+0 from FREE
+SAME is between SAME and SAME
+"""
+        self.assertEqual((Fraction(1), Fraction(2)), self.module.solve_part2(text))
+
+    def test_self_reference_cancellation_can_determine_x(self):
+        text = "A is at 7,-3\nX is between X and A\n"
+        self.assertEqual((Fraction(7), Fraction(-3)), self.module.solve_part2(text))
+
+    def test_fractional_unique_target_is_exact(self):
+        text = "LEFT is at -2,5\nRIGHT is at 3,-4\nX is between LEFT and RIGHT\n"
+        self.assertEqual(
+            (Fraction(1, 2), Fraction(1, 2)), self.module.solve_part2(text)
+        )
+
+    def test_deep_shuffled_dependency_chain_is_supported(self):
+        depth = 750
+        names = [location_name(index) for index in range(depth - 1)] + ["X"]
+        lines = [f"{names[0]} is at -11,23"]
+        for index in range(1, depth):
+            lines.append(f"{names[index]} is +1,-2 from {names[index - 1]}")
+        lines.reverse()
+        self.assertEqual(
+            (Fraction(738), Fraction(-1475)),
+            self.module.solve_part2("\n".join(lines) + "\n"),
+        )
+
+    def test_generated_consistent_systems_match_independent_oracle(self):
+        for seed in (7_026, 17_026, 27_026):
+            with self.subTest(seed=seed):
+                text, expected = generated_simultaneous_case(seed)
+                self.assertEqual(expected, self.module.solve_part2(text))
+
+    def test_cli_part2_accepts_both_option_orders(self):
+        text = "LEFT is at -2,5\nRIGHT is at 3,-4\nX is between LEFT and RIGHT\n"
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            input_path = Path(temporary_directory) / "public-input.txt"
+            input_path.write_text(text, encoding="utf-8")
+            commands = (
+                [sys.executable, str(DAY7_PATH), "--part", "2", str(input_path)],
+                [sys.executable, str(DAY7_PATH), str(input_path), "--part", "2"],
+            )
+            for command in commands:
+                with self.subTest(command=command):
+                    completed = subprocess.run(
+                        command,
+                        cwd=temporary_directory,
+                        capture_output=True,
+                        text=True,
+                        check=False,
+                    )
+                    self.assertEqual(0, completed.returncode, completed.stderr)
+                    self.assertEqual("Part 2: 1/2,1/2\n", completed.stdout)
+                    self.assertEqual("", completed.stderr)
+
+    def test_cli_part2_uses_the_script_relative_default_input(self):
+        text = "X is at 5,-6\n"
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            temporary_path = Path(temporary_directory)
+            script_directory = temporary_path / "copied-solver"
+            resources_directory = script_directory / "resources"
+            unrelated_directory = temporary_path / "unrelated"
+            resources_directory.mkdir(parents=True)
+            unrelated_directory.mkdir()
+            copied_script = script_directory / "day7.py"
+            shutil.copy2(DAY7_PATH, copied_script)
+            (resources_directory / "day7_input.txt").write_text(text, encoding="utf-8")
+            completed = subprocess.run(
+                [sys.executable, str(copied_script), "--part", "2"],
+                cwd=unrelated_directory,
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+        self.assertEqual(0, completed.returncode, completed.stderr)
+        self.assertEqual("Part 2: 5,-6\n", completed.stdout)
+        self.assertEqual("", completed.stderr)
+
+    def test_cli_rejects_an_invalid_part_without_a_traceback(self):
+        completed = subprocess.run(
+            [sys.executable, str(DAY7_PATH), "--part", "3"],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertNotEqual(0, completed.returncode)
+        self.assertTrue(completed.stderr.strip())
+        self.assertNotIn("Traceback", completed.stderr)
+        self.assertEqual("", completed.stdout)
+
+    def test_cli_part2_missing_input_has_friendly_nonzero_error(self):
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            missing_path = Path(temporary_directory) / "missing.txt"
+            completed = subprocess.run(
+                [sys.executable, str(DAY7_PATH), "--part", "2", str(missing_path)],
                 cwd=temporary_directory,
                 capture_output=True,
                 text=True,
