@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import argparse
 import re
 import sys
 from collections import defaultdict, deque
@@ -68,8 +69,6 @@ def _parse(text: str) -> list[Definition]:
 
         raise ValueError(f"invalid declaration at line {line_number}: {line!r}")
 
-    if not any(name == "SHOVEL" for name, _, _ in definitions):
-        raise ValueError("input does not define SHOVEL")
     return definitions
 
 
@@ -104,6 +103,8 @@ def _evaluate(definition: Definition, known: dict[str, Coordinate]) -> Coordinat
 def solve(text: str) -> Coordinate:
     """Return SHOVEL's exact ``(x, y)`` coordinate."""
     definitions = _parse(text)
+    if not any(name == "SHOVEL" for name, _, _ in definitions):
+        raise ValueError("input does not define SHOVEL")
     unresolved_counts: list[int] = []
     dependents: dict[str, list[int]] = defaultdict(list)
     ready: deque[int] = deque()
@@ -136,26 +137,130 @@ def solve(text: str) -> Coordinate:
         raise ValueError("SHOVEL cannot be resolved from the supplied declarations") from None
 
 
+Equation = tuple[dict[str, Fraction], Coordinate]
+BasisRow = tuple[dict[str, Fraction], Coordinate]
+
+
+def _add_coefficient(
+    coefficients: dict[str, Fraction], name: str, amount: Fraction
+) -> None:
+    """Accumulate a coefficient, omitting exact cancellations."""
+    total = coefficients.get(name, Fraction(0)) + amount
+    if total:
+        coefficients[name] = total
+    else:
+        coefficients.pop(name, None)
+
+
+def _as_equation(definition: Definition) -> Equation:
+    """Convert one declaration to a simultaneous linear constraint."""
+    name, operation, arguments = definition
+    coefficients: dict[str, Fraction] = {}
+    _add_coefficient(coefficients, name, Fraction(1))
+
+    if operation == "absolute":
+        x, y = arguments
+        return coefficients, (x, y)  # type: ignore[return-value]
+    if operation == "offset":
+        parent, dx, dy = arguments
+        _add_coefficient(coefficients, parent, Fraction(-1))  # type: ignore[arg-type]
+        return coefficients, (dx, dy)  # type: ignore[return-value]
+
+    left, right = arguments
+    _add_coefficient(coefficients, name, Fraction(1))
+    _add_coefficient(coefficients, left, Fraction(-1))  # type: ignore[arg-type]
+    _add_coefficient(coefficients, right, Fraction(-1))  # type: ignore[arg-type]
+    return coefficients, (Fraction(0), Fraction(0))
+
+
+def _subtract_row(
+    coefficients: dict[str, Fraction],
+    values: Coordinate,
+    factor: Fraction,
+    row: BasisRow,
+) -> Coordinate:
+    """Subtract ``factor * row`` in place and return the new right-hand side."""
+    row_coefficients, row_values = row
+    for name, amount in row_coefficients.items():
+        _add_coefficient(coefficients, name, -factor * amount)
+    return values[0] - factor * row_values[0], values[1] - factor * row_values[1]
+
+
+def _build_basis(definitions: list[Definition]) -> dict[str, BasisRow]:
+    """Build a deterministic sparse row-echelon basis for both coordinates."""
+    basis: dict[str, BasisRow] = {}
+    for definition in definitions:
+        coefficients, values = _as_equation(definition)
+        while coefficients:
+            pivot = min(coefficients)
+            if pivot in basis:
+                values = _subtract_row(
+                    coefficients, values, coefficients[pivot], basis[pivot]
+                )
+                continue
+
+            pivot_amount = coefficients[pivot]
+            coefficients = {
+                name: amount / pivot_amount for name, amount in coefficients.items()
+            }
+            values = values[0] / pivot_amount, values[1] / pivot_amount
+            basis[pivot] = coefficients, values
+            break
+        else:
+            if values != (0, 0):
+                raise ValueError("location declarations are inconsistent")
+    return basis
+
+
+def solve_part2(text: str) -> Coordinate:
+    """Return X's unique exact coordinate under all simultaneous constraints."""
+    definitions = _parse(text)
+    names = {
+        name
+        for definition in definitions
+        for name in (definition[0], *_dependencies(definition))
+    }
+    if "X" not in names:
+        raise ValueError("input does not mention X")
+
+    basis = _build_basis(definitions)
+    coefficients = {"X": Fraction(1)}
+    values: Coordinate = (Fraction(0), Fraction(0))
+    while coefficients:
+        pivot = min(coefficients)
+        if pivot not in basis:
+            raise ValueError("X does not have a unique coordinate")
+        factor = coefficients[pivot]
+        row_coefficients, row_values = basis[pivot]
+        for name, amount in row_coefficients.items():
+            _add_coefficient(coefficients, name, -factor * amount)
+        values = values[0] + factor * row_values[0], values[1] + factor * row_values[1]
+    return values
+
+
 def main(argv: Sequence[str] | None = None) -> int:
-    """Read an input file and print the Part 1 answer."""
-    arguments = list(sys.argv[1:] if argv is None else argv)
-    if len(arguments) > 1:
-        print("Error: usage: day7.py [INPUT]", file=sys.stderr)
-        return 2
+    """Read an input file and print the selected puzzle answer."""
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("input", nargs="?", help="input file path")
+    parser.add_argument("--part", choices=("1", "2"), default="1")
+    try:
+        arguments = parser.parse_args(list(sys.argv[1:] if argv is None else argv))
+    except SystemExit as error:
+        return error.code if isinstance(error.code, int) else 1
 
     input_path = (
-        Path(arguments[0])
-        if arguments
+        Path(arguments.input)
+        if arguments.input
         else Path(__file__).resolve().parent / "resources" / "day7_input.txt"
     )
     try:
         text = input_path.read_text(encoding="utf-8")
-        x, y = solve(text)
+        x, y = solve(text) if arguments.part == "1" else solve_part2(text)
     except (OSError, UnicodeError, ValueError) as error:
         print(f"Error: {error}", file=sys.stderr)
         return 1
 
-    print(f"Part 1: {x},{y}")
+    print(f"Part {arguments.part}: {x},{y}")
     return 0
 
 
