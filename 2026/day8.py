@@ -1,5 +1,7 @@
-"""Advent of Code 2026 Day 8: Word Pass, Part 1."""
+"""Advent of Code 2026 Day 8: Word Pass."""
 
+import argparse
+from math import isqrt
 from pathlib import Path
 import re
 import sys
@@ -8,6 +10,7 @@ import sys
 _FIELD_NAMES = {"Seed", "Password start", "Password length"}
 _DECIMAL = re.compile(r"[0-9]+")
 _SEED = re.compile(r"[a-z]+")
+_PART2_START_OFFSET = 100_000_000_000_000
 
 
 def _parse(text: str) -> tuple[str, int, int]:
@@ -64,27 +67,67 @@ def solve(text: str) -> str:
     return "".join(characters[start - 1 : required_length])
 
 
+def _generated_length(seed_length: int, completed_steps: int) -> int:
+    return seed_length + completed_steps * (completed_steps + 1) // 2
+
+
+def _character_at(seed: str, position: int) -> str:
+    """Resolve a one-based position by following its append ancestry."""
+    seed_length = len(seed)
+
+    while position > seed_length:
+        distance = position - seed_length
+        step = (isqrt(1 + 8 * distance) - 1) // 2
+
+        while _generated_length(seed_length, step) < position:
+            step += 1
+        while step > 1 and _generated_length(seed_length, step - 1) >= position:
+            step -= 1
+
+        previous_length = _generated_length(seed_length, step - 1)
+        appended_offset = position - previous_length
+        position = 2 * step - appended_offset
+
+    return seed[position - 1]
+
+
+def solve_part2(text: str) -> str:
+    """Return the Part 2 password without materializing the extended word."""
+    seed, start, length = _parse(text)
+    if length == 0:
+        return ""
+    if len(seed) == 1:
+        raise ValueError("source slice extends beyond the string before this step")
+
+    adjusted_start = start + _PART2_START_OFFSET
+    return "".join(
+        _character_at(seed, position)
+        for position in range(adjusted_start, adjusted_start + length)
+    )
+
+
 def main(argv: list[str] | None = None) -> int:
-    """Run the Part 1 command-line interface."""
-    arguments = sys.argv[1:] if argv is None else argv
-    if len(arguments) > 1:
-        print("Error: expected at most one input path", file=sys.stderr)
-        return 2
+    """Run the command-line interface for either puzzle part."""
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--part", choices=("1", "2"), default="1")
+    parser.add_argument("input_path", nargs="?")
+    arguments = parser.parse_args(sys.argv[1:] if argv is None else argv)
 
     input_path = (
-        Path(arguments[0])
-        if arguments
+        Path(arguments.input_path)
+        if arguments.input_path is not None
         else Path(__file__).resolve().parent / "resources" / "day8_input.txt"
     )
 
     try:
         puzzle_input = input_path.read_text(encoding="utf-8")
-        password = solve(puzzle_input)
+        solver = solve if arguments.part == "1" else solve_part2
+        password = solver(puzzle_input)
     except (OSError, UnicodeError, ValueError) as error:
         print(f"Error: {error}", file=sys.stderr)
         return 1
 
-    print(f"Part 1: {password}")
+    print(f"Part {arguments.part}: {password}")
     return 0
 
 
