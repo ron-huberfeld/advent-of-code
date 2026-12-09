@@ -271,7 +271,12 @@ def _propagate_part2(state, edges, incident):
                     changed = True
         else:
             for edge, (first, second) in enumerate(edges):
-                if state[edge] == -1 and find(first) == find(second):
+                root = find(first)
+                if (
+                    state[edge] == -1
+                    and root == find(second)
+                    and size[root] != vertex_count
+                ):
                     state[edge] = 0
                     changed = True
 
