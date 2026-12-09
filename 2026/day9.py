@@ -22,6 +22,7 @@ STEPS = {
 }
 VALID_SYMBOLS = frozenset("#.|-F7LJ")
 ALL_SHAPES = frozenset(SHAPE_EDGES)
+EDGE_TO_SHAPE = {edges: shape for shape, edges in SHAPE_EDGES.items()}
 
 
 def _parse(text):
@@ -154,26 +155,260 @@ def solve(text):
     return total
 
 
+def _part2_problem(text):
+    """Return a trace graph and its initial edge constraints for Part 2."""
+    rows = _parse(text)
+    height = len(rows)
+    width = len(rows[0])
+    vertices = {}
+    positions = []
+    for row in range(height):
+        for column in range(width):
+            if rows[row][column] != "#":
+                vertices[(row, column)] = len(positions)
+                positions.append((row, column))
+    if not positions:
+        raise ValueError("Part 2 requires at least one trace tile")
+
+    edges = []
+    incident = [[] for _ in positions]
+    directed_edge = {}
+    for (row, column), vertex in vertices.items():
+        for direction in ("D", "R"):
+            dr, dc, opposite = STEPS[direction]
+            neighbor_position = (row + dr, column + dc)
+            neighbor = vertices.get(neighbor_position)
+            if neighbor is None:
+                continue
+            edge = len(edges)
+            edges.append((vertex, neighbor))
+            incident[vertex].append(edge)
+            incident[neighbor].append(edge)
+            directed_edge[(vertex, direction)] = edge
+            directed_edge[(neighbor, opposite)] = edge
+
+    # -1 is undecided, 0 is absent, and 1 is present.
+    state = [-1] * len(edges)
+
+    def constrain(edge, value):
+        current = state[edge]
+        if current != -1 and current != value:
+            raise ValueError("inconsistent fixed trace shapes")
+        state[edge] = value
+
+    for position, vertex in vertices.items():
+        symbol = rows[position[0]][position[1]]
+        if symbol == ".":
+            continue
+        wanted = SHAPE_EDGES[symbol]
+        for direction in STEPS:
+            edge = directed_edge.get((vertex, direction))
+            if direction in wanted:
+                if edge is None:
+                    raise ValueError("fixed trace edge leaves the board")
+                constrain(edge, 1)
+            elif edge is not None:
+                constrain(edge, 0)
+    return rows, positions, edges, incident, state
+
+
+def _propagate_part2(state, edges, incident):
+    """Propagate degree and no-premature-cycle constraints in place."""
+    vertex_count = len(incident)
+    while True:
+        changed = False
+
+        for edge_ids in incident:
+            present = sum(state[edge] == 1 for edge in edge_ids)
+            unknown = [edge for edge in edge_ids if state[edge] == -1]
+            if present > 2 or present + len(unknown) < 2:
+                raise ValueError("trace tiles cannot all have degree two")
+            if present == 2:
+                for edge in unknown:
+                    state[edge] = 0
+                    changed = True
+            elif present + len(unknown) == 2:
+                for edge in unknown:
+                    state[edge] = 1
+                    changed = True
+
+        parent = list(range(vertex_count))
+        size = [1] * vertex_count
+
+        def find(vertex):
+            while parent[vertex] != vertex:
+                parent[vertex] = parent[parent[vertex]]
+                vertex = parent[vertex]
+            return vertex
+
+        def union(first, second):
+            first = find(first)
+            second = find(second)
+            if first == second:
+                return False
+            if size[first] < size[second]:
+                first, second = second, first
+            parent[second] = first
+            size[first] += size[second]
+            return True
+
+        closed_cycle = False
+        for edge, (first, second) in enumerate(edges):
+            if state[edge] != 1:
+                continue
+            if not union(first, second):
+                root = find(first)
+                if size[root] != vertex_count:
+                    raise ValueError("forced trace closes a proper subcycle")
+                closed_cycle = True
+
+        if closed_cycle:
+            if any(sum(state[edge] == 1 for edge in edge_ids) != 2 for edge_ids in incident):
+                raise ValueError("full trace cycle has invalid degrees")
+            for edge, value in enumerate(state):
+                if value == -1:
+                    state[edge] = 0
+                    changed = True
+        else:
+            for edge, (first, second) in enumerate(edges):
+                if state[edge] == -1 and find(first) == find(second):
+                    state[edge] = 0
+                    changed = True
+
+        # Even undecided edges must still be capable of connecting every tile.
+        start = 0
+        seen = {start}
+        pending = [start]
+        while pending:
+            vertex = pending.pop()
+            for edge in incident[vertex]:
+                if state[edge] == 0:
+                    continue
+                first, second = edges[edge]
+                neighbor = second if first == vertex else first
+                if neighbor not in seen:
+                    seen.add(neighbor)
+                    pending.append(neighbor)
+        if len(seen) != vertex_count:
+            raise ValueError("trace tiles cannot form one loop")
+
+        if not changed:
+            return
+
+
+def _part2_solutions(text, limit=2):
+    """Find at most ``limit`` distinct globally valid Part 2 repairs."""
+    rows, positions, edges, incident, initial = _part2_problem(text)
+    solutions = []
+    stack = [initial]
+    while stack and len(solutions) < limit:
+        state = stack.pop()
+        try:
+            _propagate_part2(state, edges, incident)
+        except ValueError:
+            continue
+
+        undecided = [edge for edge, value in enumerate(state) if value == -1]
+        if undecided:
+            # Prefer an edge at the most constrained unfinished vertex.
+            choices = []
+            for vertex, edge_ids in enumerate(incident):
+                unknown = [edge for edge in edge_ids if state[edge] == -1]
+                if unknown:
+                    choices.append((len(unknown), vertex, unknown[0]))
+            edge = min(choices)[2]
+            absent = state.copy()
+            absent[edge] = 0
+            present = state.copy()
+            present[edge] = 1
+            stack.append(absent)
+            stack.append(present)
+            continue
+
+        repaired = [list(row) for row in rows]
+        valid = True
+        for vertex, (row, column) in enumerate(positions):
+            directions = set()
+            for direction in STEPS:
+                dr, dc, _ = STEPS[direction]
+                neighbor_position = (row + dr, column + dc)
+                for edge in incident[vertex]:
+                    first, second = edges[edge]
+                    neighbor = second if first == vertex else first
+                    if positions[neighbor] == neighbor_position and state[edge] == 1:
+                        directions.add(direction)
+                        break
+            shape = EDGE_TO_SHAPE.get(frozenset(directions))
+            if shape is None:
+                valid = False
+                break
+            repaired[row][column] = shape
+        if valid:
+            solutions.append("\n".join("".join(row) for row in repaired))
+    return solutions
+
+
+def repair_part2(text):
+    """Return the unique repair in which every trace tile forms one loop."""
+    solutions = _part2_solutions(text)
+    if not solutions:
+        raise ValueError("board has no single-loop repair")
+    if len(solutions) != 1:
+        raise ValueError("board has multiple single-loop repairs")
+    return solutions[0]
+
+
+def solve_part2(text):
+    """Return the score of the unique full-board single-loop repair."""
+    repaired = repair_part2(text)
+    return sum(
+        SHAPE_COSTS[shape] * (1 + row + 1000 * column)
+        for row, line in enumerate(repaired.split("\n"))
+        for column, shape in enumerate(line)
+        if shape != "#"
+    )
+
+
 def main(argv=None):
-    """Read an input file, print the Part 1 answer, and return a status code."""
+    """Read an input file, print the selected answer, and return a status code."""
     arguments = list(sys.argv[1:] if argv is None else argv)
-    if len(arguments) > 1:
-        print("Error: usage: day9.py [input_path]", file=sys.stderr)
+    part = "1"
+    paths = []
+    index = 0
+    while index < len(arguments):
+        argument = arguments[index]
+        if argument == "--part":
+            if index + 1 >= len(arguments) or part != "1":
+                print("Error: usage: day9.py [--part {1,2}] [input_path]", file=sys.stderr)
+                return 2
+            part = arguments[index + 1]
+            index += 2
+        elif argument.startswith("--part="):
+            if part != "1":
+                print("Error: usage: day9.py [--part {1,2}] [input_path]", file=sys.stderr)
+                return 2
+            part = argument.partition("=")[2]
+            index += 1
+        else:
+            paths.append(argument)
+            index += 1
+    if part not in ("1", "2") or len(paths) > 1:
+        print("Error: usage: day9.py [--part {1,2}] [input_path]", file=sys.stderr)
         return 2
 
     input_path = (
-        Path(arguments[0])
-        if arguments
+        Path(paths[0])
+        if paths
         else Path(__file__).resolve().parent / "resources" / "day9_input.txt"
     )
     try:
         text = input_path.read_text(encoding="utf-8")
-        answer = solve(text)
+        answer = solve(text) if part == "1" else solve_part2(text)
     except (OSError, UnicodeError, ValueError) as error:
         print(f"Error: {error}", file=sys.stderr)
         return 1
 
-    print(f"Part 1: {answer}")
+    print(f"Part {part}: {answer}")
     return 0
 
 
