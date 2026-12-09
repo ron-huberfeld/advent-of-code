@@ -770,6 +770,55 @@ class Day9Part2ContractTests(unittest.TestCase):
             completed = self.run_cli(DAY9_PATH, "--part", "3", input_path)
         self.assert_friendly_error(completed)
 
+    def test_full_board_closing_edge_regression_has_unique_repair(self):
+        text = ".--7\n....\n.J.."
+        expected = "F--7\n|F7|\nLJLJ"
+        self.assertEqual({expected}, small_hamiltonian_repairs(text, limit=2))
+
+        module = load_day9()
+        repaired = module.repair_part2(text)
+        self.assertEqual(expected, repaired)
+        self.assertEqual(score_oracle(expected), module.solve_part2(text))
+        self.assert_fixed_traces_preserved(text, repaired)
+        assert_single_loop(self, repaired)
+
+    def test_small_obstruction_masks_match_hamiltonian_oracle(self):
+        module = load_day9()
+        dimensions = ((2, 2), (2, 3), (2, 4), (3, 3))
+        classifications = {0: 0, 1: 0, 2: 0}
+
+        for height, width in dimensions:
+            cell_count = height * width
+            for obstruction_mask in range(1 << cell_count):
+                text = "\n".join(
+                    "".join(
+                        "#" if obstruction_mask & (1 << (row * width + column)) else "."
+                        for column in range(width)
+                    )
+                    for row in range(height)
+                )
+                oracle_repairs = small_hamiltonian_repairs(text, limit=2)
+                solution_count = len(oracle_repairs)
+                classifications[solution_count] += 1
+
+                with self.subTest(
+                    height=height,
+                    width=width,
+                    obstruction_mask=obstruction_mask,
+                    solution_count=solution_count,
+                ):
+                    if solution_count == 1:
+                        self.assertEqual(
+                            next(iter(oracle_repairs)),
+                            module.repair_part2(text),
+                        )
+                    else:
+                        with self.assertRaises(ValueError):
+                            module.repair_part2(text)
+
+        expected_total = sum(1 << (height * width) for height, width in dimensions)
+        self.assertEqual(expected_total, sum(classifications.values()))
+
 
 if __name__ == "__main__":
     unittest.main()
