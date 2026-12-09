@@ -415,5 +415,361 @@ class Day9ContractTests(unittest.TestCase):
         self.assert_friendly_error(malformed)
 
 
+PART2_SAMPLE_1_REPAIRED = """\
+F-7#F7
+L7|FJ|
+FJLJFJ
+L7F7L7
+FJ|L7|
+L-J#LJ"""
+
+PART2_SAMPLE_3_REPAIRED = """\
+F7F-7F7F-7
+|||FJ||L7|
+||||FJL-J|
+|LJLJF---J
+L--7#L---7
+F--JF-7F7|
+|F7#L7||||
+|||F7|LJLJ
+|||||L---7
+LJLJL----J"""
+
+EDGE_TO_SHAPE = {edges: shape for shape, edges in SHAPE_EDGES.items()}
+
+
+def assert_single_loop(test_case, repaired):
+    """Independently verify that all non-obstructions form one closed loop."""
+    rows = parse_oracle_grid(repaired)
+    height = len(rows)
+    width = len(rows[0])
+    traces = {
+        (row, column)
+        for row in range(height)
+        for column in range(width)
+        if rows[row][column] != "#"
+    }
+    test_case.assertTrue(traces, "a Part 2 repair must contain a loop")
+
+    graph = {}
+    for row, column in traces:
+        shape = rows[row][column]
+        test_case.assertIn(shape, SHAPE_EDGES)
+        neighbors = set()
+        for direction in SHAPE_EDGES[shape]:
+            dr, dc, opposite = STEPS[direction]
+            neighbor = (row + dr, column + dc)
+            test_case.assertIn(neighbor, traces, f"edge from {(row, column)} leaves trace board")
+            neighbor_shape = rows[neighbor[0]][neighbor[1]]
+            test_case.assertIn(opposite, SHAPE_EDGES[neighbor_shape])
+            neighbors.add(neighbor)
+        test_case.assertEqual(2, len(neighbors))
+        graph[(row, column)] = neighbors
+
+    seen = set()
+    pending = [next(iter(traces))]
+    while pending:
+        vertex = pending.pop()
+        if vertex in seen:
+            continue
+        seen.add(vertex)
+        pending.extend(graph[vertex] - seen)
+    test_case.assertEqual(traces, seen, "repair contains disconnected loops")
+
+
+def score_oracle(repaired):
+    rows = parse_oracle_grid(repaired)
+    return sum(
+        SHAPE_COSTS[shape] * (1 + row + 1000 * column)
+        for row, line in enumerate(rows)
+        for column, shape in enumerate(line)
+        if shape != "#"
+    )
+
+
+def small_hamiltonian_repairs(text, limit=3):
+    """Enumerate distinct small-board repairs via Hamiltonian-cycle paths."""
+    rows = parse_oracle_grid(text)
+    height = len(rows)
+    width = len(rows[0])
+    vertices = [
+        (row, column)
+        for row in range(height)
+        for column in range(width)
+        if rows[row][column] != "#"
+    ]
+    if not vertices:
+        return set()
+    if len(vertices) > 16:
+        raise ValueError("small-board oracle is intentionally limited to 16 trace tiles")
+
+    vertex_set = set(vertices)
+    start = vertices[0]
+
+    def direction(first, second):
+        dr = second[0] - first[0]
+        dc = second[1] - first[1]
+        for name, (step_row, step_column, _) in STEPS.items():
+            if (dr, dc) == (step_row, step_column):
+                return name
+        raise AssertionError("oracle path used a non-adjacent edge")
+
+    def edge_allowed(first, second):
+        first_symbol = rows[first[0]][first[1]]
+        second_symbol = rows[second[0]][second[1]]
+        outgoing = direction(first, second)
+        incoming = STEPS[outgoing][2]
+        return (
+            (first_symbol == "." or outgoing in SHAPE_EDGES[first_symbol])
+            and (second_symbol == "." or incoming in SHAPE_EDGES[second_symbol])
+        )
+
+    neighbors = {
+        vertex: tuple(
+            candidate
+            for dr, dc, _ in STEPS.values()
+            if (candidate := (vertex[0] + dr, vertex[1] + dc)) in vertex_set
+            and edge_allowed(vertex, candidate)
+        )
+        for vertex in vertices
+    }
+    repairs = set()
+    stack = [(start, (start,), frozenset((start,)))]
+    while stack and len(repairs) < limit:
+        current, path, visited = stack.pop()
+        if len(path) == len(vertices):
+            if start not in neighbors[current] or not edge_allowed(current, start):
+                continue
+            cycle = path + (start,)
+            edge_directions = {vertex: set() for vertex in vertices}
+            for first, second in zip(cycle, cycle[1:]):
+                outgoing = direction(first, second)
+                edge_directions[first].add(outgoing)
+                edge_directions[second].add(STEPS[outgoing][2])
+            if any(len(edges) != 2 for edges in edge_directions.values()):
+                continue
+            candidate_rows = [list(row) for row in rows]
+            valid = True
+            for vertex, edges in edge_directions.items():
+                shape = EDGE_TO_SHAPE.get(frozenset(edges))
+                original = rows[vertex[0]][vertex[1]]
+                if shape is None or (original != "." and original != shape):
+                    valid = False
+                    break
+                candidate_rows[vertex[0]][vertex[1]] = shape
+            if valid:
+                repairs.add("\n".join("".join(row) for row in candidate_rows))
+            continue
+
+        previous = path[-2] if len(path) > 1 else None
+        current_symbol = rows[current[0]][current[1]]
+        candidates = []
+        for candidate in neighbors[current]:
+            if candidate in visited:
+                continue
+            if current_symbol != "." and previous is not None:
+                used = direction(current, previous)
+                if direction(current, candidate) not in SHAPE_EDGES[current_symbol] - {used}:
+                    continue
+            candidates.append(candidate)
+        for candidate in reversed(candidates):
+            stack.append((candidate, path + (candidate,), visited | {candidate}))
+    return repairs
+
+
+def part2_contract_available():
+    if not CONTRACT_AVAILABLE:
+        return False
+    try:
+        module = load_day9()
+    except Exception:
+        return False
+    return all(callable(getattr(module, name, None)) for name in ("repair_part2", "solve_part2"))
+
+
+PART2_CONTRACT_AVAILABLE = part2_contract_available()
+
+
+class MissingPart2SolverRedGate(unittest.TestCase):
+    def test_day9_part2_contract_exists(self):
+        self.assertTrue(
+            PART2_CONTRACT_AVAILABLE,
+            "RED: add repair_part2(text) and solve_part2(text); dependent Part 2 tests are skipped until both APIs exist",
+        )
+
+
+@unittest.skipUnless(PART2_CONTRACT_AVAILABLE, "dependent on the missing Day 9 Part 2 contract")
+class Day9Part2ContractTests(unittest.TestCase):
+    def assert_fixed_traces_preserved(self, original, repaired):
+        original_rows = parse_oracle_grid(original)
+        repaired_rows = parse_oracle_grid(repaired)
+        self.assertEqual(len(original_rows), len(repaired_rows))
+        for row, line in enumerate(original_rows):
+            self.assertEqual(len(line), len(repaired_rows[row]))
+            for column, symbol in enumerate(line):
+                if symbol != ".":
+                    self.assertEqual(symbol, repaired_rows[row][column])
+
+    def run_cli(self, script, *arguments, cwd=None):
+        return subprocess.run(
+            [sys.executable, str(script), *map(str, arguments)],
+            cwd=cwd,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+
+    def assert_friendly_error(self, completed):
+        self.assertNotEqual(0, completed.returncode)
+        self.assertTrue(completed.stderr.strip())
+        self.assertNotIn("Traceback", completed.stderr)
+        self.assertEqual("", completed.stdout)
+
+    def test_public_sample_1_has_exact_unique_full_repair_and_score(self):
+        module = load_day9()
+        repaired = module.repair_part2(OFFICIAL_SAMPLE_1)
+        self.assertEqual(PART2_SAMPLE_1_REPAIRED, repaired)
+        self.assertEqual(662_985, module.solve_part2(OFFICIAL_SAMPLE_1))
+        self.assert_fixed_traces_preserved(OFFICIAL_SAMPLE_1, repaired)
+        self.assertNotIn(".", repaired)
+        assert_single_loop(self, repaired)
+
+    def test_public_sample_3_has_exact_unique_full_repair_and_score(self):
+        module = load_day9()
+        repaired = module.repair_part2(OFFICIAL_SAMPLE_3)
+        self.assertEqual(PART2_SAMPLE_3_REPAIRED, repaired)
+        self.assertEqual(2_663_193, module.solve_part2(OFFICIAL_SAMPLE_3))
+        self.assert_fixed_traces_preserved(OFFICIAL_SAMPLE_3, repaired)
+        self.assertNotIn(".", repaired)
+        assert_single_loop(self, repaired)
+
+    def test_fully_repaired_single_loop_is_legal_and_idempotent(self):
+        text = "F-7\n|#|\nL-J"
+        module = load_day9()
+        self.assertEqual(text, module.repair_part2(text))
+        self.assertEqual(50_104, module.solve_part2(text))
+        assert_single_loop(self, text)
+
+    def test_tiny_fully_damaged_board_has_unique_oracle_completion(self):
+        text = "..\n.."
+        expected = "F7\nLJ"
+        self.assertEqual({expected}, small_hamiltonian_repairs(text))
+        module = load_day9()
+        self.assertEqual(expected, module.repair_part2(text))
+        self.assertEqual(score_oracle(expected), module.solve_part2(text))
+        assert_single_loop(self, expected)
+
+    def test_ambiguous_four_by_four_is_rejected(self):
+        text = "....\n....\n....\n...."
+        oracle_repairs = small_hamiltonian_repairs(text, limit=2)
+        self.assertEqual(2, len(oracle_repairs), "independent oracle must witness ambiguity")
+        module = load_day9()
+        with self.assertRaises(ValueError):
+            module.repair_part2(text)
+        with self.assertRaises(ValueError):
+            module.solve_part2(text)
+
+    def test_fixed_disconnected_loops_are_rejected(self):
+        text = "F7#F7\nLJ#LJ"
+        self.assertEqual(set(), small_hamiltonian_repairs(text))
+        module = load_day9()
+        with self.assertRaises(ValueError):
+            module.repair_part2(text)
+        with self.assertRaises(ValueError):
+            module.solve_part2(text)
+
+    def test_premature_fixed_subcycle_cannot_omit_other_traces(self):
+        text = "F7..\nLJ..\n....\n...."
+        self.assertEqual(set(), small_hamiltonian_repairs(text))
+        module = load_day9()
+        with self.assertRaises(ValueError):
+            module.repair_part2(text)
+        with self.assertRaises(ValueError):
+            module.solve_part2(text)
+
+    def test_obstruction_only_has_no_part2_loop_but_part1_stays_zero(self):
+        module = load_day9()
+        self.assertEqual("#", module.repair("#"))
+        self.assertEqual(0, module.solve("#"))
+        with self.assertRaises(ValueError):
+            module.repair_part2("#")
+        with self.assertRaises(ValueError):
+            module.solve_part2("#")
+
+    def test_part2_rejects_the_same_malformed_inputs_as_part1(self):
+        malformed = (
+            "",
+            "\n",
+            "F7\nL",
+            "F7\nLJ\n\n",
+            "F7\nLJ\n ",
+            "F 7\nL-J",
+            "F\t7\nL-J",
+            "F?7\nL-J",
+            "f-7\nL-J",
+        )
+        module = load_day9()
+        for text in malformed:
+            with self.subTest(text=repr(text)):
+                with self.assertRaises(ValueError):
+                    module.repair_part2(text)
+                with self.assertRaises(ValueError):
+                    module.solve_part2(text)
+
+    def test_part2_accepts_crlf_and_one_final_newline(self):
+        module = load_day9()
+        crlf = "..\r\n..\r\n"
+        self.assertEqual("F7\nLJ", module.repair_part2(crlf))
+        self.assertEqual(score_oracle("F7\nLJ"), module.solve_part2(crlf))
+
+    def test_deep_long_narrow_loop_does_not_depend_on_python_recursion(self):
+        width = sys.getrecursionlimit() + 100
+        text = "F" + "-" * (width - 2) + "7\nL" + "-" * (width - 2) + "J"
+        damaged = "." * width + "\n" + "." * width
+        module = load_day9()
+        self.assertEqual(text, module.repair_part2(damaged))
+        self.assertEqual(score_oracle(text), module.solve_part2(damaged))
+        assert_single_loop(self, text)
+
+    def test_main_and_cli_support_explicit_part2_without_changing_part1_default(self):
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            input_path = Path(temporary_directory) / "sample.txt"
+            input_path.write_text(OFFICIAL_SAMPLE_1, encoding="ascii")
+            stdout = io.StringIO()
+            stderr = io.StringIO()
+            with contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
+                result = load_day9().main(["--part", "2", str(input_path)])
+            completed = self.run_cli(DAY9_PATH, "--part", "2", input_path)
+        self.assertEqual(0, result)
+        self.assertEqual("Part 2: 662985\n", stdout.getvalue())
+        self.assertEqual("", stderr.getvalue())
+        self.assertEqual(0, completed.returncode, completed.stderr)
+        self.assertEqual("Part 2: 662985\n", completed.stdout)
+        self.assertEqual("", completed.stderr)
+
+    def test_cli_part2_default_path_is_script_relative(self):
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            root = Path(temporary_directory)
+            isolated_year = root / "isolated" / "2026"
+            resources = isolated_year / "resources"
+            unrelated = root / "unrelated"
+            resources.mkdir(parents=True)
+            unrelated.mkdir()
+            isolated_script = isolated_year / "day9.py"
+            shutil.copyfile(DAY9_PATH, isolated_script)
+            (resources / "day9_input.txt").write_text(OFFICIAL_SAMPLE_1, encoding="ascii")
+            completed = self.run_cli(isolated_script, "--part", "2", cwd=unrelated)
+        self.assertEqual(0, completed.returncode, completed.stderr)
+        self.assertEqual("Part 2: 662985\n", completed.stdout)
+        self.assertEqual("", completed.stderr)
+
+    def test_cli_rejects_invalid_part_without_traceback(self):
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            input_path = Path(temporary_directory) / "sample.txt"
+            input_path.write_text(OFFICIAL_SAMPLE_1, encoding="ascii")
+            completed = self.run_cli(DAY9_PATH, "--part", "3", input_path)
+        self.assert_friendly_error(completed)
+
+
 if __name__ == "__main__":
     unittest.main()
