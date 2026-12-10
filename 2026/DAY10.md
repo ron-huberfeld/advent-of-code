@@ -1,4 +1,4 @@
-# 2026 Day 10: Factory Robots
+# 2026 Day 10: Icy Expanse
 
 ## Part 1
 
@@ -56,7 +56,7 @@ Missing files, malformed regions, insufficient or unreachable shelters, and unsu
 The standard-library test suite can be run with:
 
 ```text
-python -m unittest 2026/tests/test_day10.py -v
+python -m unittest discover -s 2026/tests -p test_day10.py -v
 ```
 
 The tests cover the public examples, exact movement against a small independent configuration-state BFS oracle, global assignment choices, narrow passages, cycles, extra and disconnected shelters, larger robot counts, input validation, arbitrary-precision products, and CLI behavior.
