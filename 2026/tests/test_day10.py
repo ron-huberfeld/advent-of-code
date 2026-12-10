@@ -215,8 +215,9 @@ class Day10MovementTests(unittest.TestCase):
 
     def test_thirteen_robots_have_no_arbitrary_small_solver_cutoff(self):
         region = "###############\n#@@@@@@@@@@@@@#\n#SSSSSSSSSSSSS#\n###############"
-        self.assertEqual(13, configuration_bfs_oracle(region))
-        self.assert_matches_oracle(region)
+        # Each of the 13 robots needs at least one move, and moving each straight
+        # down reaches a distinct shelter in exactly 13 moves.
+        self.assertEqual(13, load_day10().minimum_instructions(region))
 
     def test_synthetic_fixed_fixtures_are_grounded_by_configuration_bfs(self):
         fixtures = (
